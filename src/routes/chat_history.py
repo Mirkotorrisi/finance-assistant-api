@@ -1,15 +1,17 @@
 """Chat history: list, reopen, rename and delete the conversations with the assistant.
 
-Sessions are personal (``X-User-Id``; a missing header is ``anonymous``) inside the current workspace. The gateway
+Sessions are personal (the request's identity; nobody is ``anonymous``) inside the current workspace. The gateway
 writes the messages as the turns run; the UI reads them.
 """
 
+import re
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from src.models.chat_history import ChatMessageCreate, ChatSessionRename
-from src.routes.deps import resolve_workspace_id
+from src.auth.service import Identity
+from src.routes.deps import current_identity, resolve_workspace_id
 from src.services.chat_history_service import ChatHistoryService
 
 router = APIRouter(prefix="/api/chat-sessions", tags=["chat-history"])
@@ -19,13 +21,16 @@ SESSION_ID = r"^[A-Za-z0-9_.:-]{1,80}$"
 
 def get_chat_history_service(
     workspace_id: int = Depends(resolve_workspace_id),
-    x_user_id: Optional[str] = Header(default=None, pattern=r"^[A-Za-z0-9_.:-]{1,80}$"),
+    identity: Identity = Depends(current_identity),
 ):
     from src.database.init import get_db_session
 
+    user_id = identity.user_id or "anonymous"
+    if not re.match(r"^[A-Za-z0-9_.:-]{1,80}$", user_id):
+        raise HTTPException(status_code=422, detail="Invalid user id")
     session = get_db_session(workspace_id)
     try:
-        yield ChatHistoryService(session, x_user_id or "anonymous")
+        yield ChatHistoryService(session, user_id)
     finally:
         session.close()
 

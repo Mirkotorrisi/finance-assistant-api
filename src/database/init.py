@@ -36,7 +36,7 @@ def init_database() -> None:
         database_url = DatabaseConfig.get_database_url()
         
         # Check if password is set
-        if not DatabaseConfig.PASSWORD:
+        if not DatabaseConfig.PASSWORD and not DatabaseConfig.database_url_from_env():
             print("WARNING: DB_PASSWORD not set in environment variables. Database connection will fail.")
             print("Please set DB_PASSWORD in your .env file")
         

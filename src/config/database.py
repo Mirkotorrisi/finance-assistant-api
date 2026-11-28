@@ -31,6 +31,8 @@ class DatabaseConfig:
         forced = os.getenv("FINANCE_DB", "").strip().lower()
         if forced in ("sqlite", "postgres"):
             return forced
+        if os.getenv("DATABASE_URL", "").strip():  # what PaaS providers hand out (Render, Railway, Fly, Heroku)
+            return "postgres"
         return "postgres" if (os.getenv("DB_PASSWORD") or os.getenv("DB_HOST")) else "sqlite"
 
     @classmethod
@@ -46,12 +48,19 @@ class DatabaseConfig:
         return cls.get_database_url()
 
     @classmethod
+    def database_url_from_env(cls) -> str:
+        """``DATABASE_URL`` normalised for SQLAlchemy (``postgres://`` → ``postgresql://``), or an empty string."""
+        url = os.getenv("DATABASE_URL", "").strip()
+        if url.startswith("postgres://"):
+            url = "postgresql://" + url[len("postgres://"):]
+        return url
+
+    @classmethod
     def get_database_url(cls) -> str:
-        """Get the database URL for SQLAlchemy.
-        
-        Returns:
-            Database connection URL
-        """
+        """The Postgres URL for SQLAlchemy: ``DATABASE_URL`` when set, else assembled from the ``DB_*`` variables."""
+        from_env = cls.database_url_from_env()
+        if from_env:
+            return from_env
         return (
             f"postgresql://{cls.USER}:{cls.PASSWORD}@"
             f"{cls.HOST}:{cls.PORT}/{cls.DATABASE}?sslmode={cls.SSL_MODE}"

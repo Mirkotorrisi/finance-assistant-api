@@ -22,9 +22,27 @@ We use **uv** for high-performance dependency management.
 
 ### Database
 
-SQLite by default (`~/.finance-assistant/finance.db`, or `FINANCE_DB_PATH`). Postgres is used when `DB_PASSWORD` or
-`DB_HOST` is set (or `FINANCE_DB=postgres`); the other variables are `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_SSL_MODE`.
-The schema is migrated automatically at startup (SQLite, and Postgres unless `ENVIRONMENT=production`).
+SQLite by default (`~/.finance-assistant/finance.db`, or `FINANCE_DB_PATH`). Postgres is used when `DATABASE_URL`
+(what PaaS providers give; `postgres://` is accepted) or `DB_PASSWORD` / `DB_HOST` is set (or `FINANCE_DB=postgres`);
+the other variables are `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_SSL_MODE`.
+The schema is migrated automatically at startup (SQLite, and Postgres unless `ENVIRONMENT=production`); the Docker
+image runs `alembic upgrade head` first when `RUN_MIGRATIONS=1`.
+
+## Authentication
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FINANCE_AUTH_MODE` | `off` (forced `on` when `ENVIRONMENT=production`) | `off`: the client-side `X-User-Id` header is the identity, as before. `on`: every request needs a session cookie (`fa_session`) or `Authorization: Bearer <jwt>`; `X-User-Id` is ignored. |
+| `FINANCE_AUTH_SECRET` | generated in development, saved in `<FINANCE_SECRETS_DIR>/auth-secret` | HS256 key shared with the gateway. Required in production, at least 32 bytes. |
+| `FINANCE_SECRETS_DIR` | `~/.finance-assistant/secrets` | Where the generated secret lives (0700 / 0600). |
+| `FINANCE_SESSION_DAYS` | `14` | Session cookie lifetime; renewed when less than half is left. |
+| `FINANCE_COOKIE_SECURE` | unset | Force the `Secure` flag on the cookie (always on in production and over https). |
+| `FINANCE_CORS_ORIGINS` / `FINANCE_UI_URL` | the UI's URL | Browser origins trusted for CORS and for the CSRF check (cookie-authenticated writes must come from one of them, or be same-origin). |
+
+Routes under `/api/auth`: `status`, `register` (the first account becomes admin and adopts the unowned projects; later
+ones need an invite code), `login`, `logout`, `logout-all`, `me`, `password`, `invites` (admin), `users` (admin),
+`tokens` (personal access tokens for the Claude Code plugin: `FINANCE_AUTH_TOKEN` in finance-mcp). Tokens are JWTs
+with `kind` session | pat | service; the gateway signs `service` tokens with the same secret for its own jobs.
 
 ### Database Migrations (Alembic)
 

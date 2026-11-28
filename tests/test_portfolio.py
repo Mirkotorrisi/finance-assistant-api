@@ -55,7 +55,8 @@ class FakeMarket:
                 return httpx.Response(200, json={"Error Message": "Invalid API call."})
             return httpx.Response(200, json={"Meta Data": {"2. Symbol": params["symbol"]}, "Time Series (Daily)": {d: {"4. close": c} for d, c in series.items()}})
         if params["function"] == "FX_DAILY":
-            return httpx.Response(200, json={"Time Series FX (Daily)": {"2026-11-20": {"4. close": "1.1600"}}})
+            # dated today: the service treats a rate up to 3 days old as fresh, and the test runs on any day
+            return httpx.Response(200, json={"Time Series FX (Daily)": {date.today().isoformat(): {"4. close": "1.1600"}}})
         return httpx.Response(404)
 
 

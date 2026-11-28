@@ -9,7 +9,7 @@ from src.models.banking import (
     BankConnectionCreate,
     BankConnectionUpdate,
 )
-from src.routes.deps import resolve_workspace_id
+from src.routes.deps import require_service, resolve_workspace_id
 from src.services.banking_service import BankingService
 
 router = APIRouter(prefix="/api", tags=["banking"])
@@ -26,7 +26,7 @@ def get_banking_service(workspace_id: int = Depends(resolve_workspace_id)):
 
 
 @router.get("/bank-connections/due", summary="Connections to sync (every workspace)")
-def due_connections(max_age_hours: float = 12) -> list[dict[str, Any]]:
+def due_connections(max_age_hours: float = 12, _: Any = Depends(require_service)) -> list[dict[str, Any]]:
     """For the gateway's scheduler: active connections whose last sync is older than ``max_age_hours``."""
     from src.database.init import get_unscoped_session
 
@@ -38,7 +38,7 @@ def due_connections(max_age_hours: float = 12) -> list[dict[str, Any]]:
 
 
 @router.get("/bank-connections/expiring", summary="Consents about to expire (every workspace)")
-def expiring_connections(within_days: int = 14) -> list[dict[str, Any]]:
+def expiring_connections(within_days: int = 14, _: Any = Depends(require_service)) -> list[dict[str, Any]]:
     from src.database.init import get_unscoped_session
 
     session = get_unscoped_session()

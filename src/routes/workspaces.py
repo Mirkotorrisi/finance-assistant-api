@@ -2,23 +2,24 @@
 
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 
 from src.blueprint import Blueprint
-from src.routes.deps import resolve_workspace_id
+from src.auth.service import Identity
+from src.routes.deps import current_identity, resolve_workspace_id
 from src.models.workspace import BlueprintResponse, WorkspaceCreate, WorkspaceResponse, WorkspaceUpdate
 from src.services.workspace_service import WorkspaceError, WorkspaceService
 
 router = APIRouter(prefix="/api/workspaces", tags=["workspaces"])
 
 
-def get_workspace_service(x_user_id: Optional[str] = Header(default=None)):
+def get_workspace_service(identity: Identity = Depends(current_identity)):
     from src.database.init import get_unscoped_session
 
     session = get_unscoped_session()
     try:
-        yield WorkspaceService(session, x_user_id)
+        yield WorkspaceService(session, identity.user_id, trusted=identity.trusted)
     finally:
         session.close()
 
@@ -46,7 +47,7 @@ def create_workspace(body: WorkspaceCreate, service: WorkspaceService = Depends(
 def get_current_workspace(
     workspace_id: int = Depends(resolve_workspace_id), service: WorkspaceService = Depends(get_workspace_service)
 ):
-    """Resolved from ``X-Workspace-Id`` / ``X-User-Id``, like every other scoped endpoint."""
+    """Resolved from ``X-Workspace-Id`` and the request's identity, like every other scoped endpoint."""
     return _guard(lambda: service.get(workspace_id))
 
 

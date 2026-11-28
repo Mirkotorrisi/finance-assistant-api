@@ -31,6 +31,7 @@ from src.models import (
 )
 from src.routes import (
     accounts_router,
+    auth_router,
     financial_data_router,
     financial_summary_router,
     health_router,
@@ -49,6 +50,8 @@ from src.routes import (
     portfolio_router,
     chat_history_router,
 )
+from src.auth.config import allowed_origins, validate_at_startup
+from src.auth.middleware import AuthMiddleware
 from src.database.init import close_database, init_database
 from src.market.scheduler import scheduler as price_scheduler
 from src.single_process import assert_single_process
@@ -59,27 +62,16 @@ logger = logging.getLogger(__name__)
 
 
 def cors_origins() -> list:
-    """Browser origins allowed to call this service.
-
-    ``FINANCE_CORS_ORIGINS`` (comma-separated) wins; else the UI's URL (``FINANCE_UI_URL``, set by the launcher) in
-    both its ``localhost`` and ``127.0.0.1`` spellings; else the UI's default port. Never ``*``: the services carry
-    no authentication, so any web page allowed through could read and change the user's data.
-    """
-    explicit = os.getenv("FINANCE_CORS_ORIGINS", "").strip()
-    if explicit:
-        return [o.strip().rstrip("/") for o in explicit.split(",") if o.strip()]
-    ui_url = os.getenv("FINANCE_UI_URL", "http://localhost:3000").rstrip("/")
-    origins = {ui_url}
-    for a, b in (("localhost", "127.0.0.1"), ("127.0.0.1", "localhost")):
-        if f"//{a}:" in ui_url or ui_url.endswith(f"//{a}"):
-            origins.add(ui_url.replace(f"//{a}", f"//{b}", 1))
-    return sorted(origins)
+    """Browser origins allowed to call this service (``src.auth.config.allowed_origins``: ``FINANCE_CORS_ORIGINS`` else
+    the UI's URL, never ``*``). The same list is the CSRF allow-list for cookie-authenticated writes."""
+    return allowed_origins()
 
 
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI):
     """Lifecycle events for the FastAPI application."""
     assert_single_process("finance-assistant-api")  # the price scheduler must run once, not once per worker
+    validate_at_startup()  # FINANCE_AUTH_MODE / FINANCE_AUTH_SECRET: fail fast on a misconfiguration
     logger.info("Initializing database...")
     init_database()
     price_scheduler.start()  # no-op without ALPHAVANTAGE_API_KEY or with FINANCE_PRICES=off
@@ -160,15 +152,19 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Identity (bearer / session cookie / legacy X-User-Id) is resolved here, once per request; CORS stays outermost so
+# preflights never reach the auth check.
+app.add_middleware(AuthMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins(),
-    allow_credentials=False,  # identity travels in X-User-Id, not in cookies
+    allow_credentials=False,  # the UI proxies same-origin; identity travels in a same-site cookie or a bearer header
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 app.include_router(health_router)
+app.include_router(auth_router)
 app.include_router(transactions_router)
 app.include_router(accounts_router)
 app.include_router(financial_data_router)

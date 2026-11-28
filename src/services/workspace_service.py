@@ -55,9 +55,10 @@ class WorkspaceError(Exception):
 
 
 class WorkspaceService:
-    def __init__(self, session: Session, user_id: Optional[str] = None):
+    def __init__(self, session: Session, user_id: Optional[str] = None, trusted: bool = False):
         self.session = session
         self.user_id = user_id
+        self.trusted = trusted  # a service token (the gateway's own jobs): sees and may touch every workspace
 
     # ------------------------------------------------------------------ access
 
@@ -65,7 +66,7 @@ class WorkspaceService:
         workspace = self.session.get(Workspace, workspace_id)
         if workspace is None:
             raise WorkspaceError(404, f"Workspace {workspace_id} not found")
-        if workspace.owner_user_id and workspace.owner_user_id != self.user_id:  # no user header: not the owner
+        if workspace.owner_user_id and workspace.owner_user_id != self.user_id and not self.trusted:  # no identity: not the owner
             raise WorkspaceError(403, "This workspace belongs to another user")
         return workspace
 
@@ -73,7 +74,9 @@ class WorkspaceService:
 
     def list(self) -> List[Dict[str, Any]]:
         query = self.session.query(Workspace)
-        if self.user_id:  # own projects and unowned (legacy) ones
+        if self.trusted:
+            pass  # every project
+        elif self.user_id:  # own projects and unowned (legacy) ones
             query = query.filter((Workspace.owner_user_id == self.user_id) | (Workspace.owner_user_id.is_(None)))
         else:  # anonymous caller: only the unowned ones
             query = query.filter(Workspace.owner_user_id.is_(None))

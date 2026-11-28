@@ -41,6 +41,7 @@ EXPOSE 8080
 # Set environment variables for production
 ENV PATH="/app/.venv/bin:$PATH"
 
-# Run FastAPI using uvicorn
-# app:app refers to the 'app' variable in the 'app.py' module
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8080"]
+# RUN_MIGRATIONS=1 runs `alembic upgrade head` before serving (production Postgres is not migrated at startup);
+# PORT is honoured for PaaS providers that assign it.
+RUN chmod +x /app/docker-entrypoint.sh
+CMD ["/app/docker-entrypoint.sh"]

@@ -624,3 +624,86 @@ class Transaction(Base):
             "external_id": self.external_id,
             "duplicate_of": self.duplicate_of,
         }
+
+
+# ── Authentication ───────────────────────────────────────────────────────────
+# Users, their invitations and personal access tokens. None of these is scoped by workspace: a user owns
+# workspaces (``Workspace.owner_user_id`` holds ``User.id``). See docs/dev/piano-online.md.
+
+
+class User(Base):
+    """An account that can log in. ``id`` is a UUID string, the identity every other table refers to."""
+
+    __tablename__ = "users"
+
+    id = Column(String(36), primary_key=True)
+    email = Column(String(255), unique=True, nullable=False, index=True)  # stored lower-case
+    password_hash = Column(Text, nullable=False)
+    display_name = Column(String(120), nullable=True)
+    is_admin = Column(Boolean, nullable=False, default=False)
+    disabled = Column(Boolean, nullable=False, default=False)
+    # bumped by "log out everywhere" and password changes: tokens carry it and die when it moves
+    token_version = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    last_login_at = Column(DateTime, nullable=True)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "email": self.email,
+            "display_name": self.display_name,
+            "is_admin": bool(self.is_admin),
+            "disabled": bool(self.disabled),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "last_login_at": self.last_login_at.isoformat() if self.last_login_at else None,
+        }
+
+
+class Invite(Base):
+    """A one-shot registration code created by an admin (registration is closed otherwise)."""
+
+    __tablename__ = "invites"
+
+    code = Column(String(64), primary_key=True)
+    email = Column(String(255), nullable=True)  # when set, only this address may use the code
+    created_by = Column(String(36), ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    expires_at = Column(DateTime, nullable=True)
+    used_by = Column(String(36), ForeignKey("users.id"), nullable=True)
+    used_at = Column(DateTime, nullable=True)
+
+    def to_dict(self):
+        return {
+            "code": self.code,
+            "email": self.email,
+            "created_by": self.created_by,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "expires_at": self.expires_at.isoformat() if self.expires_at else None,
+            "used_by": self.used_by,
+            "used_at": self.used_at.isoformat() if self.used_at else None,
+        }
+
+
+class ApiToken(Base):
+    """A personal access token (for the Claude Code plugin and scripts). The JWT's ``jti`` is this row's id;
+    the token itself is never stored, so it can only be shown once."""
+
+    __tablename__ = "api_tokens"
+
+    id = Column(String(36), primary_key=True)
+    user_id = Column(String(36), ForeignKey("users.id"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    last_used_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "name": self.name,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "expires_at": self.expires_at.isoformat() if self.expires_at else None,
+            "last_used_at": self.last_used_at.isoformat() if self.last_used_at else None,
+            "revoked_at": self.revoked_at.isoformat() if self.revoked_at else None,
+        }
