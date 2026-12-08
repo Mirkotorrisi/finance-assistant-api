@@ -120,7 +120,7 @@ def test_the_same_email_twice_is_a_duplicate_and_the_same_order_again_updates_it
     first = client.post("/api/amazon-orders", json=order_payload(), headers=h).json()
     again = client.post("/api/amazon-orders", json=order_payload(), headers=h).json()
     assert again["duplicate"] is True and again["id"] == first["id"]
-    assert client.get("/api/amazon-orders/seen", params={"message_ids": "m1,m9"}, headers=h).json() == {"seen": ["m1"]}
+    assert client.get("/api/amazon-orders/seen", params={"message_ids": "m1,m9"}, headers=h).json() == {"seen": ["m1"], "orders": []}
 
     # a later email of the same order (another message id): one row, updated, not two
     later = client.post("/api/amazon-orders", json=order_payload(message_id="m2", summary="Aggiornato"), headers=h).json()
@@ -182,6 +182,28 @@ def test_unmatched_orders_are_retried_after_an_import_and_ambiguous_ones_wait_fo
     unlinked = client.patch(f"/api/amazon-orders/{second['id']}", json={"transaction_id": None}, headers=h).json()
     assert unlinked["status"] == "unmatched" and unlinked["transaction_id"] is None
     assert client.patch(f"/api/amazon-orders/{second['id']}", json={"status": "ignored"}, headers=h).json()["status"] == "ignored"
+
+
+def test_as_many_equal_orders_as_equal_charges_are_paired_by_date(client):
+    h = project(client)
+    acc = account(client, h)
+    # two identical charges already in the bank, then the two confirmations arrive (the email backfill)
+    a = tx(client, h, acc, "2026-11-03", -79.99, "AMAZON EU SARL")
+    b = tx(client, h, acc, "2026-11-04", -79.99, "AMZN Mktp IT*2")
+    first = client.post("/api/amazon-orders", json=order_payload(order_number="407-0000000-0000001", message_id="c1", total=79.99, order_date="2026-11-02"), headers=h).json()
+    assert first["status"] == "ambiguous" and first["candidate_transaction_ids"] == [a["id"], b["id"]]
+    second = client.post("/api/amazon-orders", json=order_payload(order_number="407-0000000-0000002", message_id="c2", total=79.99, order_date="2026-11-02"), headers=h).json()
+    assert second["status"] == "matched" and second["transaction_id"] == b["id"]  # two orders, two charges: paired by date
+    one = client.get(f"/api/amazon-orders/{first['id']}", headers=h).json()
+    assert one["status"] == "matched" and one["transaction_id"] == a["id"] and one["match_source"] == "auto" and one["candidates"] == []
+    assert client.get("/api/amazon-orders/summary", headers=h).json()["matched"] == 2
+    # three charges for two orders: not decidable, both ambiguous
+    for day in ("2026-11-11", "2026-11-12", "2026-11-13"):
+        tx(client, h, acc, day, -15.0, "AMAZON EU SARL")
+    third = client.post("/api/amazon-orders", json=order_payload(order_number="407-0000000-0000003", message_id="c3", total=15.0, order_date="2026-11-10"), headers=h).json()
+    fourth = client.post("/api/amazon-orders", json=order_payload(order_number="407-0000000-0000004", message_id="c4", total=15.0, order_date="2026-11-10"), headers=h).json()
+    assert third["status"] == "ambiguous" and fourth["status"] == "ambiguous"
+    assert client.post("/api/amazon-orders/rematch", headers=h).json()["matched"] == 0
 
 
 def test_a_confirmed_category_is_never_overwritten_and_user_fixes_count(client):

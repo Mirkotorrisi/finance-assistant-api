@@ -161,6 +161,18 @@ class AmazonOrderService:
         rows = self.session.query(AmazonOrder.message_id).filter(AmazonOrder.message_id.in_(message_ids[:500])).all()
         return sorted({m for (m,) in rows if m})
 
+    def known_order_numbers(self, order_numbers: builtins.list[str]) -> builtins.list[str]:
+        """The numbers among ``order_numbers`` already stored as order confirmations: a later email about one of
+        them (shipping, delivery) is a follow-up the webhook keeps without reading it."""
+        if not order_numbers:
+            return []
+        rows = (
+            self.session.query(AmazonOrder.order_number)
+            .filter(AmazonOrder.order_number.in_(order_numbers[:500]), AmazonOrder.email_kind == "order_confirmation")
+            .all()
+        )
+        return sorted({n for (n,) in rows if n})
+
     # ------------------------------------------------------------------ writing
 
     def create(self, data: AmazonOrderCreate) -> dict[str, Any]:
@@ -256,10 +268,10 @@ class AmazonOrderService:
         if order_ids:
             q = q.filter(AmazonOrder.id.in_(order_ids[:MAX_LIST]))
         rows = q.order_by(AmazonOrder.order_date, AmazonOrder.id).all()
-        matched = []
         for row in rows:
-            if self._match(row, apply_category=True):
-                matched.append(row.id)
+            if row.transaction_id is None:  # a row paired by an earlier one in this loop is done
+                self._match(row, apply_category=True)
+        matched = [row.id for row in rows if row.transaction_id is not None]
         self.session.commit()
         return {"checked": len(rows), "matched": len(matched), "matched_ids": matched}
 
@@ -300,9 +312,43 @@ class AmazonOrderService:
         if len(found) == 1:
             self._link(row, found[0].id, source="auto", apply_category=apply_category, transaction=found[0])
             return True
+        if len(found) > 1 and self._pair_equal_totals(row, found, apply_category):
+            return True
         row.candidate_transaction_ids = [t.id for t in found]
         row.status = "ambiguous" if found else "unmatched"
         return False
+
+    def _pair_equal_totals(self, row: AmazonOrder, found: builtins.list[Transaction], apply_category: bool) -> bool:
+        """Several Amazon charges of the order's total. When the pending orders of that total are exactly as many
+        as the charges they could be paid by, every pairing gives the same figures (two identical action cams on
+        the same day), so the orders are paired by date instead of waiting for the user (asked 2026-12-08).
+        With more charges than orders, or an order whose window holds none of the leftover charges, nothing is
+        decided and the orders stay ambiguous."""
+        cents = round(abs(row.total) * 100)
+        peers = [
+            o for o in self._query()
+            .filter(AmazonOrder.id != row.id, AmazonOrder.transaction_id.is_(None), AmazonOrder.status.in_(("unmatched", "ambiguous")))
+            .all()
+            if o.total is not None and o.order_date is not None and round(abs(o.total) * 100) == cents
+        ]
+        if not peers:
+            return False
+        group = sorted([row, *peers], key=lambda o: (o.order_date, o.id))
+        options = {o.id: (found if o.id == row.id else self.candidates(o)) for o in group}
+        pool = {t.id for ts in options.values() for t in ts}
+        if len(pool) != len(group):
+            return False
+        taken: set = set()
+        plan = []
+        for order in group:  # oldest order takes the earliest charge it can be paid by
+            pick = next((t for t in options[order.id] if t.id not in taken), None)
+            if pick is None:
+                return False
+            taken.add(pick.id)
+            plan.append((order, pick))
+        for order, charge in plan:
+            self._link(order, charge.id, source="auto", apply_category=apply_category, transaction=charge)
+        return True
 
     def _link(
         self, row: AmazonOrder, transaction_id: int, source: str, apply_category: bool, transaction: Transaction | None = None

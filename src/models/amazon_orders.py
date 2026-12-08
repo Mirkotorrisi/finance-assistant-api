@@ -7,7 +7,7 @@ import datetime as dt
 from pydantic import BaseModel, Field, field_validator
 
 ORDER_STATUSES = ("matched", "unmatched", "ambiguous", "ignored")
-EMAIL_KINDS = ("order_confirmation", "shipping", "delivery", "refund", "return", "other")
+EMAIL_KINDS = ("order_confirmation", "shipping", "delivery", "refund", "return", "follow_up", "other")
 
 
 class AmazonOrderItemIn(BaseModel):

@@ -69,11 +69,13 @@ def order_summary(service: AmazonOrderService = Depends(get_amazon_order_service
 
 @router.get("/seen", summary="Which of these email message ids are already stored")
 def seen_messages(
-    message_ids: str = Query(max_length=20_000, description="Comma-separated message ids"),
+    message_ids: str = Query("", max_length=20_000, description="Comma-separated message ids"),
+    order_numbers: str = Query("", max_length=20_000, description="Comma-separated order numbers"),
     service: AmazonOrderService = Depends(get_amazon_order_service),
 ) -> dict[str, Any]:
     ids = [part.strip() for part in message_ids.split(",") if part.strip()]
-    return {"seen": service.seen_message_ids(ids)}
+    numbers = [part.strip() for part in order_numbers.split(",") if part.strip()]
+    return {"seen": service.seen_message_ids(ids), "orders": service.known_order_numbers(numbers)}
 
 
 @router.post("", status_code=201, summary="Store an order read from an email and look for the movement that paid it")
