@@ -52,6 +52,7 @@ class ImportResult(BaseModel):
     transfers_detected: int = 0
     suspect_duplicates: int = 0
     absorbed_mute_rows: int = 0
+    amazon_orders_matched: int = 0
     transactions: List[Dict[str, Any]] = []
 
 

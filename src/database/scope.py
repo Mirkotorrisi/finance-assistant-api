@@ -22,6 +22,8 @@ from src.database.models import (
     MerchantRule,
     Transaction,
     Document,
+    AmazonOrder,
+    AmazonOrderItem,
 )
 
 SCOPED_MODELS = (
@@ -38,6 +40,8 @@ SCOPED_MODELS = (
     ChatSession,
     ChatMessage,
     Document,
+    AmazonOrder,
+    AmazonOrderItem,
 )
 
 

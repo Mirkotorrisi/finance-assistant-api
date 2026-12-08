@@ -1,6 +1,7 @@
 """API route modules."""
 
 from src.routes.accounts import router as accounts_router
+from src.routes.amazon_orders import router as amazon_orders_router
 from src.routes.auth import router as auth_router
 from src.routes.blueprints import router as blueprints_router
 from src.routes.chat_history import router as chat_history_router
@@ -42,4 +43,5 @@ __all__ = [
     "portfolio_router",
     "chat_history_router",
     "documents_router",
+    "amazon_orders_router",
 ]

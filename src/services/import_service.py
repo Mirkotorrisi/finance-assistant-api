@@ -197,6 +197,10 @@ class ImportService:
 
         if self._detect_enabled():
             result["transfers_detected"] = len(self.detect_transfers(only_ids={t.id for t in transactions}))
+        # Amazon orders read from the emails that were still waiting for their movement: this import may hold it
+        from src.services.amazon_order_service import AmazonOrderService
+
+        result["amazon_orders_matched"] = AmazonOrderService(self.session).rematch_pending()
         for t in transactions:
             self.session.refresh(t)
         result["batch_id"] = batch.id

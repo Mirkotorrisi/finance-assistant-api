@@ -626,6 +626,125 @@ class Transaction(Base):
         }
 
 
+# ── Amazon orders (from the order-confirmation emails) ───────────────────────
+# A Google Apps Script forwards the confirmation emails to the gateway's webhook; the model reads them into one
+# order with its products and their categories. The order is then tied to the bank movement that paid it (same
+# total, up to 30 days later, Amazon in the wording) and that movement takes the category of the dominant product.
+
+
+class AmazonOrder(Base):
+    """One Amazon order as read from its confirmation email, with the movement that paid it when found.
+
+    ``status``: ``matched`` (``transaction_id`` set), ``unmatched`` (no candidate yet: retried after every import),
+    ``ambiguous`` (several candidates, the user picks one), ``ignored`` (the email was not an order confirmation:
+    a shipping notice, a refund; kept so a resent email is not read again). ``message_id`` makes the webhook
+    idempotent; ``order_number`` is unique per project.
+    """
+
+    __tablename__ = "amazon_orders"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
+    order_number = Column(String(40), nullable=True, index=True)
+    order_date = Column(Date, nullable=True, index=True)
+    total = Column(Float, nullable=True)
+    currency = Column(String(3), nullable=False, default="EUR")
+    status = Column(String(16), nullable=False, default="unmatched", index=True)
+    transaction_id = Column(Integer, ForeignKey("transactions.id"), nullable=True, index=True)
+    match_source = Column(String(16), nullable=True)  # auto | user
+    candidate_transaction_ids = Column(JSON, nullable=True)  # [int], when ambiguous
+    category = Column(String(100), nullable=True)  # the dominant product's category (blueprint key)
+    source = Column(String(16), nullable=False, default="email")
+    email_kind = Column(String(24), nullable=True)  # order_confirmation | shipping | delivery | refund | return | other
+    thread_id = Column(String(128), nullable=True)
+    message_id = Column(String(128), nullable=True, index=True)
+    subject = Column(String(300), nullable=True)
+    sender = Column(String(200), nullable=True)
+    received_at = Column(DateTime, nullable=True)
+    summary = Column(Text, nullable=False, default="")
+    email_text = Column(Text, nullable=True)  # the email's plain text, for the assistant on request
+    confidence = Column(Float, nullable=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+    __table_args__ = (
+        Index(
+            "uix_amazon_orders_workspace_order_number",
+            "workspace_id",
+            "order_number",
+            unique=True,
+            sqlite_where=text("order_number IS NOT NULL"),
+            postgresql_where=text("order_number IS NOT NULL"),
+        ),
+    )
+
+    items = relationship("AmazonOrderItem", back_populates="order", cascade="all, delete-orphan", order_by="AmazonOrderItem.position")
+
+    def to_dict(self, include_text: bool = False):
+        out = {
+            "id": self.id,
+            "workspace_id": self.workspace_id,
+            "order_number": self.order_number,
+            "order_date": self.order_date.isoformat() if self.order_date else None,
+            "total": round(self.total, 2) if self.total is not None else None,
+            "currency": self.currency or "EUR",
+            "status": self.status,
+            "transaction_id": self.transaction_id,
+            "match_source": self.match_source,
+            "candidate_transaction_ids": list(self.candidate_transaction_ids or []),
+            "category": self.category,
+            "source": self.source,
+            "email_kind": self.email_kind,
+            "thread_id": self.thread_id,
+            "message_id": self.message_id,
+            "subject": self.subject,
+            "sender": self.sender,
+            "received_at": self.received_at.isoformat() if self.received_at else None,
+            "summary": self.summary or "",
+            "confidence": self.confidence,
+            "has_text": bool(self.email_text),
+            "items": [item.to_dict() for item in self.items],
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+        if include_text:
+            out["text"] = self.email_text or ""
+        return out
+
+
+class AmazonOrderItem(Base):
+    """A product line of an Amazon order with the category the model gave it."""
+
+    __tablename__ = "amazon_order_items"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
+    order_id = Column(Integer, ForeignKey("amazon_orders.id"), nullable=False, index=True)
+    position = Column(Integer, nullable=False, default=0)
+    name = Column(String(300), nullable=False)
+    quantity = Column(Float, nullable=False, default=1.0)
+    unit_price = Column(Float, nullable=True)
+    line_total = Column(Float, nullable=True)
+    category = Column(String(100), nullable=True)
+    confidence = Column(Float, nullable=True)
+    category_source = Column(String(16), nullable=False, default="ai")  # ai | user
+
+    order = relationship("AmazonOrder", back_populates="items")
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "position": self.position,
+            "name": self.name,
+            "quantity": self.quantity,
+            "unit_price": round(self.unit_price, 2) if self.unit_price is not None else None,
+            "line_total": round(self.line_total, 2) if self.line_total is not None else None,
+            "category": self.category,
+            "confidence": self.confidence,
+            "category_source": self.category_source,
+        }
+
+
 # ── Authentication ───────────────────────────────────────────────────────────
 # Users, their invitations and personal access tokens. None of these is scoped by workspace: a user owns
 # workspaces (``Workspace.owner_user_id`` holds ``User.id``). See docs/dev/piano-online.md.

@@ -50,6 +50,7 @@ from src.routes import (
     portfolio_router,
     chat_history_router,
     documents_router,
+    amazon_orders_router,
 )
 from src.auth.config import allowed_origins, validate_at_startup
 from src.auth.middleware import AuthMiddleware
@@ -184,6 +185,7 @@ app.include_router(banking_router)
 app.include_router(portfolio_router)
 app.include_router(chat_history_router)
 app.include_router(documents_router)
+app.include_router(amazon_orders_router)
 
 # The auto-generated MCP inlines every schema reference and cannot cope with the blueprint's recursive schema,
 # so it is built on a twin app without the workspace routes (agents use finance-mcp for those) and mounted here.
