@@ -21,6 +21,7 @@ from src.database.models import (
     ImportBatch,
     MerchantRule,
     Transaction,
+    Document,
 )
 
 SCOPED_MODELS = (
@@ -36,6 +37,7 @@ SCOPED_MODELS = (
     BankAccountLink,
     ChatSession,
     ChatMessage,
+    Document,
 )
 
 

@@ -2,7 +2,7 @@
 
 
 from src.clock import utc_now
-from sqlalchemy import Column, Integer, String, Float, Date, DateTime, ForeignKey, Boolean, Index, JSON, Text, UniqueConstraint, text
+from sqlalchemy import Column, Integer, String, Float, Date, DateTime, ForeignKey, Boolean, Index, JSON, LargeBinary, Text, UniqueConstraint, text
 from sqlalchemy.orm import declarative_base, relationship
 
 Base = declarative_base()
@@ -707,3 +707,77 @@ class ApiToken(Base):
             "last_used_at": self.last_used_at.isoformat() if self.last_used_at else None,
             "revoked_at": self.revoked_at.isoformat() if self.revoked_at else None,
         }
+
+
+class Document(Base):
+    """A file the user gave the assistant for context: a tax form (F24), a payslip, a CU, an insurance policy, a
+    rental contract, an invoice... anything that is not a bank statement (statements become transactions).
+
+    The file itself lives here (``content``): one database, one backup, no disk that a PaaS forgets. What the
+    assistant works with is the *reading* of it: ``kind`` (a free snake_case label the model chooses, so the
+    taxonomy grows with the data), ``title``, ``summary``, the structured ``facts`` and the dates/amount, plus the
+    extracted ``text`` for searching. ``linked_transaction_ids`` ties a paid document to the movements that paid it.
+    """
+
+    __tablename__ = "documents"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
+    user_id = Column(String(80), nullable=True)  # who uploaded it (informational: documents belong to the project)
+    filename = Column(String(300), nullable=False)
+    content_type = Column(String(100), nullable=False, default="application/octet-stream")
+    size = Column(Integer, nullable=False, default=0)
+    sha256 = Column(String(64), nullable=False, index=True)
+    content = Column(LargeBinary, nullable=False)
+    kind = Column(String(64), nullable=False, default="other", index=True)
+    title = Column(String(300), nullable=False, default="")
+    summary = Column(Text, nullable=False, default="")
+    issuer = Column(String(200), nullable=True)
+    document_date = Column(Date, nullable=True, index=True)
+    period_start = Column(Date, nullable=True)
+    period_end = Column(Date, nullable=True)
+    due_date = Column(Date, nullable=True)
+    amount = Column(Float, nullable=True)
+    currency = Column(String(3), nullable=True)
+    facts = Column(JSON, nullable=True)  # [{key, label, value}]
+    tags = Column(JSON, nullable=True)  # [str]
+    text = Column(Text, nullable=True)  # extracted text, for search and for the assistant on request
+    status = Column(String(16), nullable=False, default="ready")  # ready | failed (file kept, reading missing)
+    analysis_source = Column(String(16), nullable=False, default="ai")  # ai | user | none
+    confidence = Column(Float, nullable=True)
+    linked_transaction_ids = Column(JSON, nullable=True)  # [int]
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+    def to_dict(self, include_text: bool = False):
+        out = {
+            "id": self.id,
+            "workspace_id": self.workspace_id,
+            "user_id": self.user_id,
+            "filename": self.filename,
+            "content_type": self.content_type,
+            "size": self.size,
+            "sha256": self.sha256,
+            "kind": self.kind,
+            "title": self.title,
+            "summary": self.summary,
+            "issuer": self.issuer,
+            "document_date": self.document_date.isoformat() if self.document_date else None,
+            "period_start": self.period_start.isoformat() if self.period_start else None,
+            "period_end": self.period_end.isoformat() if self.period_end else None,
+            "due_date": self.due_date.isoformat() if self.due_date else None,
+            "amount": round(self.amount, 2) if self.amount is not None else None,
+            "currency": self.currency,
+            "facts": list(self.facts or []),
+            "tags": list(self.tags or []),
+            "status": self.status,
+            "analysis_source": self.analysis_source,
+            "confidence": self.confidence,
+            "linked_transaction_ids": list(self.linked_transaction_ids or []),
+            "has_text": bool(self.text),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+        if include_text:
+            out["text"] = self.text or ""
+        return out

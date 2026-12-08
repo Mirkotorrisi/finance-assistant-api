@@ -21,6 +21,7 @@ from src.database.models import (
     MerchantRule,
     Transaction,
     Workspace,
+    Document,
 )
 from src.database.scope import SCOPED_MODELS
 from src.database.workspaces import create_workspace
@@ -29,6 +30,7 @@ from src.database.workspaces import create_workspace
 # Deleting a workspace must empty every scoped table (``scope.SCOPED_MODELS``), children before their parents, or
 # Postgres refuses the delete and SQLite (foreign keys off) keeps orphans. A test checks this list stays complete.
 DELETE_ORDER = (
+    Document,
     ChatMessage,
     ChatSession,
     Transaction,
