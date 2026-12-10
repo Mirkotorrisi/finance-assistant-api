@@ -15,7 +15,18 @@ L = Tuple[str, str]
 
 
 def _cat(key: str, label: L, children: List[Dict[str, Any]] | None = None, kind: str = "expense", **attributes: Any) -> Dict[str, Any]:
-    return {"key": key, "label": label, "kind": kind, "children": children or [], "attributes": attributes}
+    # ``necessity`` is not a free attribute but the category's value on the "necessity" dimension (children inherit it)
+    dimensions = {"necessity": attributes.pop("necessity")} if "necessity" in attributes else {}
+    return {"key": key, "label": label, "kind": kind, "children": children or [], "attributes": attributes, "dimensions": dimensions}
+
+
+# Every personal and family template carries this dimension: essential vs discretionary is the first split anyone
+# wants to see, and a budget or a benchmark can target one side of it. Templates set no budget amounts: those are
+# the user's own.
+_NECESSITY = {"key": "necessity", "label": ("Necessità", "Necessity"), "values": [
+    {"key": "essential", "label": ("Necessaria", "Essential")},
+    {"key": "discretionary", "label": ("Superflua", "Discretionary")},
+]}
 
 
 def _group(key: str, label: L, members: List[str]) -> Dict[str, Any]:
@@ -32,20 +43,20 @@ _PERSONAL_CATEGORIES = [
         _cat("rent_mortgage", ("Affitto / mutuo", "Rent / mortgage")),
         _cat("utilities", ("Utenze", "Utilities")),
         _cat("home_maintenance", ("Manutenzione casa", "Home maintenance")),
-    ]),
-    _cat("food", ("Alimentari", "Food"), [_cat("groceries", ("Spesa", "Groceries"))]),
+    ], necessity="essential"),
+    _cat("food", ("Alimentari", "Food"), [_cat("groceries", ("Spesa", "Groceries"))], necessity="essential"),
     _cat("transport", ("Trasporti", "Transport"), [
         _cat("fuel", ("Carburante", "Fuel")),
         _cat("public_transport", ("Mezzi pubblici", "Public transport")),
         _cat("car", ("Auto (assicurazione, bollo, manutenzione)", "Car (insurance, tax, maintenance)")),
-    ]),
-    _cat("health", ("Salute", "Health")),
+    ], necessity="essential"),
+    _cat("health", ("Salute", "Health"), necessity="essential"),
     _cat("leisure", ("Svago", "Leisure"), [
         _cat("dining_out", ("Ristoranti e bar", "Restaurants and bars")),
         _cat("subscriptions", ("Abbonamenti", "Subscriptions")),
         _cat("shopping", ("Shopping", "Shopping")),
         _cat("travel", ("Viaggi", "Travel")),
-    ]),
+    ], necessity="discretionary"),
     _cat("savings", ("Risparmio e investimenti", "Savings and investments")),
     _INCOME,
 ]
@@ -54,6 +65,27 @@ _PERSONAL_GROUPS = [
     _group("essentials", ("Essenziali", "Essentials"), ["home", "food", "transport", "health"]),
     _group("discretionary", ("Minchiate", "Discretionary"), ["leisure"]),
 ]
+
+def _chart(key: str, label: L, kind: str, levels: List[Dict[str, Any]], **spec: Any) -> Dict[str, Any]:
+    return {"key": key, "label": label, "kind": kind, "levels": levels, **spec}
+
+
+# The charts every project starts with: the dashboard is made of the blueprint's charts, so a template proposes a
+# first set the user edits, removes or extends (the assistant proposes more as it learns the project).
+_BASE_CHARTS = [
+    _chart("trend", ("Entrate e uscite per mese", "Income and expenses by month"), "bar",
+           [{"by": "month"}, {"by": "flow"}], flow="both", range="last_12_months", size="lg"),
+    _chart("by_category", ("Spese del mese per categoria", "This month's spending by category"), "pie",
+           [{"by": "category", "depth": 1, "limit": 8}], range="this_month"),
+    _chart("category_tree", ("Spese per categoria e sottocategoria", "Spending by category and subcategory"), "bubble",
+           [{"by": "category", "depth": 1}, {"by": "category"}], range="last_3_months", size="lg"),
+    _chart("by_account", ("Uscite per conto", "Expenses by account"), "bar",
+           [{"by": "account"}], range="last_3_months"),
+]
+
+_NECESSITY_CHART = _chart("necessity", ("Necessarie e superflue, contro il budget", "Essential and discretionary, against budget"), "sunburst",
+                          [{"by": "dimension", "dimension": "necessity"}, {"by": "category", "depth": 1}], range="this_month", compare="budget")
+
 
 _TEMPLATES: Dict[str, Dict[str, Any]] = {
     "personal": {
@@ -65,8 +97,9 @@ _TEMPLATES: Dict[str, Dict[str, Any]] = {
         ),
         "categories": _PERSONAL_CATEGORIES,
         "groups": _PERSONAL_GROUPS,
-        "dimensions": [],
+        "dimensions": [_NECESSITY],
         "reports": [{"key": "discretionary_spending", "label": ("Le minchiate", "Discretionary spending"), "group": "discretionary"}],
+        "charts": _BASE_CHARTS + [_NECESSITY_CHART],
     },
     "family": {
         "name": ("Famiglia", "Family"),
@@ -81,7 +114,7 @@ _TEMPLATES: Dict[str, Dict[str, Any]] = {
                 _cat("kids_sports", ("Sport e attività", "Sports and activities")),
                 _cat("kids_health", ("Salute dei figli", "Children's health")),
                 _cat("kids_goods", ("Abbigliamento, giochi e pannolini", "Clothes, toys and nappies")),
-            ]),
+            ], necessity="essential"),
             _INCOME,
         ],
         "groups": _PERSONAL_GROUPS + [_group("kids", ("Spese dei figli", "Children's costs"), ["children"])],
@@ -91,10 +124,16 @@ _TEMPLATES: Dict[str, Dict[str, Any]] = {
                 {"key": "children", "label": ("Figli", "Children")},
                 {"key": "household", "label": ("Casa", "Household")},
             ]},
+            _NECESSITY,
         ],
         "reports": [
             {"key": "kids_costs", "label": ("Spese dei figli", "Children's costs"), "group": "kids"},
             {"key": "discretionary_spending", "label": ("Le minchiate", "Discretionary spending"), "group": "discretionary"},
+        ],
+        "charts": _BASE_CHARTS + [
+            _NECESSITY_CHART,
+            _chart("for_whom", ("Spese per chi", "Spending for whom"), "treemap",
+                   [{"by": "dimension", "dimension": "for_whom"}, {"by": "category", "depth": 1}], range="last_3_months"),
         ],
     },
     "freelancer": {
@@ -128,6 +167,10 @@ _TEMPLATES: Dict[str, Dict[str, Any]] = {
         ],
         "dimensions": [],
         "reports": [{"key": "business_costs", "label": ("Costi dell'attività", "Business costs"), "group": "business"}],
+        "charts": _BASE_CHARTS + [
+            _chart("business_vs_personal", ("Attività e personale per mese", "Business and personal by month"), "stacked_bar",
+                   [{"by": "month"}, {"by": "group"}], range="last_12_months", size="lg"),
+        ],
     },
     "small_business": {
         "name": ("Piccola azienda", "Small business"),
@@ -160,6 +203,12 @@ _TEMPLATES: Dict[str, Dict[str, Any]] = {
         "reports": [
             {"key": "variable", "label": ("Costi variabili", "Variable costs"), "group": "variable_costs"},
             {"key": "fixed", "label": ("Costi fissi", "Fixed costs"), "group": "fixed_costs"},
+        ],
+        "charts": _BASE_CHARTS + [
+            _chart("cost_structure", ("Costi fissi e variabili", "Fixed and variable costs"), "sunburst",
+                   [{"by": "group"}, {"by": "category", "depth": 1}], range="this_year"),
+            _chart("revenue_trend", ("Ricavi per mese e linea", "Revenue by month and line"), "stacked_bar",
+                   [{"by": "month"}, {"by": "category"}], flow="income", range="last_12_months", size="lg"),
         ],
     },
 }

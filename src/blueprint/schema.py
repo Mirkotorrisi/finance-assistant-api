@@ -1,15 +1,17 @@
 """Blueprint: the declarative document that says how a project's spending is organised.
 
 A blueprint holds a category tree (stable keys, labels editable), named groups that span categories
-(e.g. a "minchiate" group), cross-cutting dimensions (e.g. "per chi": figli / casa), saved report views,
-seed merchant rules and free-text instructions for the classifier. It is validated here and stored as JSON
-on the workspace.
+(e.g. a "minchiate" group), cross-cutting dimensions (e.g. "per chi": figli / casa; a category is tagged with a
+value, its children inherit it), budgets (a spending or income target per period on a category, a group, a dimension
+value or everything), saved report views, seed merchant rules and free-text instructions for the classifier. It is
+validated here and stored as JSON on the workspace.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
+import datetime
 from typing import Any, Dict, List, Literal, Optional, Set
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -45,6 +47,9 @@ class CategoryNode(BaseModel):
     # as spending or income: buying shares is not consuming, and selling them is not earning.
     kind: Literal["expense", "income", "investment"] = "expense"
     attributes: Dict[str, Any] = Field(default_factory=dict)  # free extension point, e.g. {"deductible": true}
+    # Where this category sits on each dimension: dimension key -> value key (e.g. {"necessity": "essential"}).
+    # Children inherit their parent's values unless they set their own.
+    dimensions: Dict[str, str] = Field(default_factory=dict)
     children: List["CategoryNode"] = Field(default_factory=list)
 
     @field_validator("key")
@@ -106,8 +111,125 @@ class Report(BaseModel):
         return _check_key(v, "report")
 
 
+class Budget(BaseModel):
+    """A target amount per period for a slice of the spending (or of the income).
+
+    The slice is one of: a category (with everything below it), a group, a value of a dimension (every category
+    tagged with it), or nothing set = the whole flow. The status against the transactions is computed by
+    ``SpendingReportService.budgets``; the blueprint only stores the intent.
+    """
+
+    key: str
+    label: str = Field(default="", max_length=120)  # empty: the app shows the target's own label
+    category: Optional[str] = None
+    group: Optional[str] = None
+    dimension: Optional[str] = None
+    value: Optional[str] = None
+    amount: float = Field(gt=0)
+    period: Literal["monthly", "yearly"] = "monthly"
+    flow: Literal["expense", "income"] = "expense"
+    note: str = Field(default="", max_length=500)
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, v: str) -> str:
+        return _check_key(v, "budget")
+
+    @model_validator(mode="after")
+    def _one_target(self) -> "Budget":
+        targets = [t for t in (self.category, self.group, self.dimension) if t]
+        if len(targets) > 1:
+            raise ValueError(f"budget {self.key!r} must target one of a category, a group or a dimension value")
+        if (self.dimension is None) != (self.value is None):
+            raise ValueError(f"budget {self.key!r} needs both a dimension and a value")
+        return self
+
+    @property
+    def scope(self) -> str:
+        if self.category:
+            return "category"
+        if self.group:
+            return "group"
+        if self.dimension:
+            return "dimension"
+        return "total"
+
+
 class Settings(BaseModel):
     detect_transfers: bool = True
+
+
+CHART_KINDS = ("pie", "bar", "stacked_bar", "line", "bubble", "treemap", "sunburst", "table")
+LEVEL_KINDS = ("category", "group", "dimension", "account", "month", "merchant", "flow")
+CHART_RANGES = ("this_month", "last_month", "last_3_months", "last_6_months", "last_12_months", "this_year", "last_year", "all", "custom")
+MAX_CHART_LEVELS = 10
+
+
+class ChartLevel(BaseModel):
+    """One level of a chart's nesting: what the amounts are split by at that depth."""
+
+    by: Literal["category", "group", "dimension", "account", "month", "merchant", "flow"]
+    dimension: Optional[str] = None  # by=dimension: which one
+    # by=category: 1 = the top of the tree, 2 = the level below... None = the category as recorded (the leaf).
+    # A category shallower than the depth asked stays itself.
+    depth: Optional[int] = Field(default=None, ge=1, le=MAX_DEPTH)
+    limit: Optional[int] = Field(default=None, ge=1, le=100)  # keep the largest N, fold the rest into "other"
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "ChartLevel":
+        if self.by == "dimension" and not self.dimension:
+            raise ValueError("a dimension level needs 'dimension'")
+        if self.by != "dimension" and self.dimension:
+            raise ValueError("'dimension' only applies to a dimension level")
+        if self.by != "category" and self.depth is not None:
+            raise ValueError("'depth' only applies to a category level")
+        return self
+
+
+class ChartFilters(BaseModel):
+    accounts: List[int] = Field(default_factory=list)
+    categories: List[str] = Field(default_factory=list)  # each with everything below it
+    groups: List[str] = Field(default_factory=list)
+    dimension_values: Dict[str, List[str]] = Field(default_factory=dict)  # dimension key -> accepted values
+
+
+class ChartSpec(BaseModel):
+    """A chart as a document: which transactions, split by which levels (as many as wanted), drawn how.
+
+    The user never writes one by hand: templates ship with some, the assistant proposes them, the dashboard's
+    builder edits them. ``POST /api/reports/chart`` runs one and answers a tree of amounts.
+    """
+
+    key: str
+    label: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
+    kind: Literal["pie", "bar", "stacked_bar", "line", "bubble", "treemap", "sunburst", "table"] = "bar"
+    flow: Literal["expense", "income", "both"] = "expense"
+    range: Literal["this_month", "last_month", "last_3_months", "last_6_months", "last_12_months", "this_year", "last_year", "all", "custom"] = "last_12_months"
+    start: Optional[datetime.date] = None  # range=custom
+    end: Optional[datetime.date] = None
+    filters: ChartFilters = Field(default_factory=ChartFilters)
+    levels: List[ChartLevel] = Field(min_length=1, max_length=MAX_CHART_LEVELS)
+    measure: Literal["amount", "share", "monthly_average", "count"] = "amount"
+    compare: Literal["none", "budget", "previous_period"] = "none"
+    size: Literal["sm", "md", "lg"] = "md"
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, v: str) -> str:
+        return _check_key(v, "chart")
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "ChartSpec":
+        if self.range == "custom" and (self.start is None or self.end is None):
+            raise ValueError(f"chart {self.key!r}: a custom range needs 'start' and 'end'")
+        if self.start and self.end and self.start > self.end:
+            raise ValueError(f"chart {self.key!r}: 'start' is after 'end'")
+        if sum(1 for lv in self.levels if lv.by == "month") > 1:
+            raise ValueError(f"chart {self.key!r}: at most one month level")
+        if self.flow != "both" and any(lv.by == "flow" for lv in self.levels):
+            raise ValueError(f"chart {self.key!r}: a flow level needs flow 'both'")
+        return self
 
 
 class Blueprint(BaseModel):
@@ -120,6 +242,8 @@ class Blueprint(BaseModel):
     groups: List[Group] = Field(default_factory=list)
     dimensions: List[Dimension] = Field(default_factory=list)
     reports: List[Report] = Field(default_factory=list)
+    budgets: List[Budget] = Field(default_factory=list)
+    charts: List[ChartSpec] = Field(default_factory=list)
     rules: List[Rule] = Field(default_factory=list)
     settings: Settings = Field(default_factory=Settings)
 
@@ -150,8 +274,17 @@ class Blueprint(BaseModel):
         unique([g.key for g in self.groups], "group")
         unique([d.key for d in self.dimensions], "dimension")
         unique([r.key for r in self.reports], "report")
+        unique([b.key for b in self.budgets], "budget")
+        unique([c.key for c in self.charts], "chart")
+        dimension_values = {d.key: {v.key for v in d.values} for d in self.dimensions}
         for dim in self.dimensions:
             unique([v.key for v in dim.values], f"value of dimension {dim.key!r}")
+        for key, node in self.nodes().items():
+            for dim_key, value_key in node.dimensions.items():
+                if dim_key not in dimension_values:
+                    raise ValueError(f"category {key!r} references unknown dimension {dim_key!r}")
+                if value_key not in dimension_values[dim_key]:
+                    raise ValueError(f"category {key!r} references unknown value {value_key!r} of dimension {dim_key!r}")
 
         for group in self.groups:
             for member in group.members:
@@ -169,7 +302,40 @@ class Blueprint(BaseModel):
             for cat in report.categories:
                 if cat not in seen:
                     raise ValueError(f"report {report.key!r} references unknown category {cat!r}")
+        for budget in self.budgets:
+            if budget.category is not None and budget.category not in seen:
+                raise ValueError(f"budget {budget.key!r} references unknown category {budget.category!r}")
+            if budget.group is not None and budget.group not in group_keys:
+                raise ValueError(f"budget {budget.key!r} references unknown group {budget.group!r}")
+            if budget.dimension is not None:
+                if budget.dimension not in dimension_values:
+                    raise ValueError(f"budget {budget.key!r} references unknown dimension {budget.dimension!r}")
+                if budget.value not in dimension_values[budget.dimension]:
+                    raise ValueError(f"budget {budget.key!r} references unknown value {budget.value!r} of dimension {budget.dimension!r}")
+        for chart in self.charts:
+            self.check_chart(chart)
         return self
+
+    def check_chart(self, chart: ChartSpec) -> None:
+        """Raise ValueError when a chart spec refers to a dimension, category or group this blueprint lacks."""
+        seen = set(self.nodes())
+        group_keys = {g.key for g in self.groups}
+        dimension_values = {d.key: {v.key for v in d.values} for d in self.dimensions}
+        for level in chart.levels:
+            if level.by == "dimension" and level.dimension not in dimension_values:
+                raise ValueError(f"chart {chart.key!r} references unknown dimension {level.dimension!r}")
+        for cat in chart.filters.categories:
+            if cat not in seen:
+                raise ValueError(f"chart {chart.key!r} filters on unknown category {cat!r}")
+        for g in chart.filters.groups:
+            if g not in group_keys:
+                raise ValueError(f"chart {chart.key!r} filters on unknown group {g!r}")
+        for dim_key, values in chart.filters.dimension_values.items():
+            if dim_key not in dimension_values:
+                raise ValueError(f"chart {chart.key!r} filters on unknown dimension {dim_key!r}")
+            for v in values:
+                if v not in dimension_values[dim_key]:
+                    raise ValueError(f"chart {chart.key!r} filters on unknown value {v!r} of dimension {dim_key!r}")
 
     # ------------------------------------------------------------------ navigation
 
@@ -228,6 +394,47 @@ class Blueprint(BaseModel):
 
     def groups_of(self, category_key: str) -> List[str]:
         return [g.key for g in self.groups if category_key in self.group_categories(g.key)]
+
+    def dimension_value_of(self, category_key: str, dimension_key: str) -> Optional[str]:
+        """The value a category has on a dimension: its own, else the nearest ancestor's, else None."""
+        nodes, parents = self.nodes(), self.parents()
+        key: Optional[str] = category_key
+        while key is not None:
+            node = nodes.get(key)
+            if node is None:
+                return None
+            if dimension_key in node.dimensions:
+                return node.dimensions[dimension_key]
+            key = parents.get(key)
+        return None
+
+    def dimension_categories(self, dimension_key: str, value_key: str) -> Set[str]:
+        """Every category (inheritance applied) that sits on ``value_key`` of ``dimension_key``."""
+        return {k for k in self.nodes() if self.dimension_value_of(k, dimension_key) == value_key}
+
+    def budget_categories(self, budget: Budget) -> Optional[Set[str]]:
+        """The category keys a budget covers; None when it covers the whole flow."""
+        if budget.category is not None:
+            return self.descendants(budget.category)
+        if budget.group is not None:
+            return self.group_categories(budget.group)
+        if budget.dimension is not None and budget.value is not None:
+            return self.dimension_categories(budget.dimension, budget.value)
+        return None
+
+    def budget_target_label(self, budget: Budget) -> Optional[str]:
+        """The label of what a budget targets (category, group or dimension value); None for the whole flow."""
+        if budget.category is not None:
+            node = self.nodes().get(budget.category)
+            return node.label if node else budget.category
+        if budget.group is not None:
+            group = next((g for g in self.groups if g.key == budget.group), None)
+            return group.label if group else budget.group
+        if budget.dimension is not None:
+            dim = next((d for d in self.dimensions if d.key == budget.dimension), None)
+            value = next((v for v in dim.values if v.key == budget.value), None) if dim else None
+            return f"{dim.label}: {value.label}" if dim and value else f"{budget.dimension}: {budget.value}"
+        return None
 
     def resolve_category(self, text: str) -> Optional[str]:
         """Category key for a free-text category name (matches key, label or alias, ignoring case/accents)."""

@@ -25,6 +25,7 @@ def diff_blueprints(old: Blueprint, new: Blueprint) -> Dict[str, Any]:
         for k in sorted(common) if old_parents[k] != new_parents[k]
     ]
     kind_changed = [k for k in sorted(common) if old_nodes[k].kind != new_nodes[k].kind]
+    dimensions_changed = [k for k in sorted(common) if old_nodes[k].dimensions != new_nodes[k].dimensions]
 
     def by_key(items: List[Any]) -> Dict[str, Any]:
         return {i.key: i for i in items}
@@ -33,6 +34,16 @@ def diff_blueprints(old: Blueprint, new: Blueprint) -> Dict[str, Any]:
     groups_changed = [
         k for k in sorted(set(old_groups) & set(new_groups))
         if sorted(old_groups[k].members) != sorted(new_groups[k].members)
+    ]
+    old_budgets, new_budgets = by_key(old.budgets), by_key(new.budgets)
+    budgets_changed = [
+        k for k in sorted(set(old_budgets) & set(new_budgets))
+        if old_budgets[k].model_dump() != new_budgets[k].model_dump()
+    ]
+    old_charts, new_charts = by_key(old.charts), by_key(new.charts)
+    charts_changed = [
+        k for k in sorted(set(old_charts) & set(new_charts))
+        if old_charts[k].model_dump(mode="json") != new_charts[k].model_dump(mode="json")
     ]
     old_rules = {(r.pattern.lower(), r.category) for r in old.rules}
     new_rules = {(r.pattern.lower(), r.category) for r in new.rules}
@@ -46,6 +57,7 @@ def diff_blueprints(old: Blueprint, new: Blueprint) -> Dict[str, Any]:
             "renamed": renamed,
             "moved": moved,
             "kind_changed": kind_changed,
+            "dimensions_changed": dimensions_changed,  # categories whose dimension tags changed
         },
         "groups": {
             "added": sorted(set(new_groups) - set(old_groups)),
@@ -56,12 +68,24 @@ def diff_blueprints(old: Blueprint, new: Blueprint) -> Dict[str, Any]:
             "added": sorted(set(by_key(new.dimensions)) - set(by_key(old.dimensions))),
             "removed": sorted(set(by_key(old.dimensions)) - set(by_key(new.dimensions))),
         },
+        "budgets": {
+            "added": sorted(set(new_budgets) - set(old_budgets)),
+            "removed": sorted(set(old_budgets) - set(new_budgets)),
+            "changed": budgets_changed,
+        },
+        "charts": {
+            "added": sorted(set(new_charts) - set(old_charts)),
+            "removed": sorted(set(old_charts) - set(new_charts)),
+            "changed": charts_changed,
+        },
         "rules": {"added": len(new_rules - old_rules), "removed": len(old_rules - new_rules)},
     }
     diff["is_empty"] = not (
         diff["name_changed"] or diff["instructions_changed"] or added or removed or renamed or moved or kind_changed
-        or groups_changed or diff["groups"]["added"] or diff["groups"]["removed"]
+        or dimensions_changed or groups_changed or diff["groups"]["added"] or diff["groups"]["removed"]
         or diff["dimensions"]["added"] or diff["dimensions"]["removed"]
+        or budgets_changed or diff["budgets"]["added"] or diff["budgets"]["removed"]
+        or charts_changed or diff["charts"]["added"] or diff["charts"]["removed"]
         or diff["rules"]["added"] or diff["rules"]["removed"]
     )
     return diff
