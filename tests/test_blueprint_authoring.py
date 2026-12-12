@@ -141,3 +141,37 @@ def test_preview_is_refused_for_another_users_workspace(client):
     ws = client.post("/api/workspaces", json={"name": "Mine"}, headers={"X-User-Id": "alice"}).json()
     res = client.post(f"/api/workspaces/{ws['id']}/blueprint/preview", json={"name": "x"}, headers={"X-User-Id": "bob"})
     assert res.status_code == 403
+
+
+# ── drafts ───────────────────────────────────────────────────────────────────
+
+def test_validate_and_preview_answer_a_draft_id_the_review_card_loads_the_document_by(client):
+    me = {"X-User-Id": "me"}
+    ok = client.post("/api/blueprints/validate", json={"name": "X", "categories": [{"key": "a", "label": "A"}]}, headers=me).json()
+    assert ok["draft_id"]
+    found = client.get(f"/api/blueprints/drafts/{ok['draft_id']}", headers=me)
+    assert found.status_code == 200 and found.json()["blueprint"] == ok["blueprint"]
+    assert client.get(f"/api/blueprints/drafts/{ok['draft_id']}", headers={"X-User-Id": "someone_else"}).status_code == 404
+    assert client.get("/api/blueprints/drafts/nope", headers=me).status_code == 404
+
+    ws = client.post("/api/workspaces", json={"name": "P", "blueprint": {"name": "P", "categories": [{"key": "a", "label": "A"}]}}, headers=me).json()
+    headers = {**me, "X-Workspace-Id": str(ws["id"])}
+    draft = {"name": "P", "categories": [{"key": "a", "label": "A"}, {"key": "b", "label": "B"}]}
+    preview = client.post("/api/workspaces/current/blueprint/preview", json=draft, headers=headers).json()
+    assert [c["key"] for c in preview["diff"]["categories"]["added"]] == ["b"] and preview["draft_id"]
+    loaded = client.get(f"/api/blueprints/drafts/{preview['draft_id']}", headers=me).json()
+    assert loaded["workspace_id"] == ws["id"] and [c["key"] for c in loaded["blueprint"]["categories"]] == ["a", "b"]
+
+
+def test_drafts_expire_and_the_store_stays_bounded():
+    from src.blueprint.drafts import DraftStore
+
+    now = [0.0]
+    store = DraftStore(ttl=10, max_drafts=3, clock=lambda: now[0])
+    first = store.put({"name": "1"}, "u")
+    assert store.get(first, "u")["blueprint"] == {"name": "1"}
+    assert store.get(first, "other") is None and store.get(first, None, trusted=True) is not None
+    now[0] = 11
+    assert store.get(first, "u") is None  # expired
+    ids = [store.put({"name": str(i)}, "u") for i in range(4)]
+    assert store.get(ids[0], "u") is None and store.get(ids[3], "u") is not None  # the oldest made room

@@ -220,3 +220,45 @@ def test_a_chart_on_a_removed_dimension_is_refused_at_save(client):
     headers = {"X-Workspace-Id": str(ws["id"])}
     res = client.put(f"/api/workspaces/{ws['id']}/blueprint", json={**BLUEPRINT, "dimensions": []}, headers=headers)
     assert res.status_code == 422 and "unknown dimension 'division'" in res.text
+
+
+# ── colours ──────────────────────────────────────────────────────────────────
+
+def test_colours_are_hex_lowercased_and_reported_by_the_diff():
+    bp = make(categories=[{**BLUEPRINT["categories"][0], "color": "#1A2B3C"}] + BLUEPRINT["categories"][1:])
+    assert bp.categories[0].color == "#1a2b3c"
+    spec = ChartSpec(key="c", label="C", levels=[{"by": "category"}], colors={"fuel": "#ABCDEF", "": "#000000"})
+    assert spec.colors == {"fuel": "#abcdef"}  # an empty key is dropped
+    with pytest.raises(ValidationError, match="hex colour"):
+        make(categories=[{**BLUEPRINT["categories"][0], "color": "red"}] + BLUEPRINT["categories"][1:])
+    with pytest.raises(ValidationError, match="hex colour"):
+        ChartSpec(key="c", label="C", levels=[{"by": "category"}], colors={"fuel": "#abc"})
+    diff = diff_blueprints(make(), bp)
+    assert diff["categories"]["color_changed"] == ["ops"] and not diff["is_empty"]
+
+
+def test_a_chart_part_takes_its_own_colour_then_the_category_s_then_none(client):
+    categories = [{**BLUEPRINT["categories"][0], "color": "#112233"}] + BLUEPRINT["categories"][1:]
+    charts = BLUEPRINT["charts"] + [{
+        "key": "coloured", "label": "Colori", "kind": "bubble", "range": "custom", "start": "2024-03-01", "end": "2024-03-31",
+        "levels": [{"by": "category", "depth": 1}, {"by": "category"}], "colors": {"tolls": "#ff0000", "sales_costs": "#00ff00"},
+    }]
+    ws = client.post("/api/workspaces", json={"name": "C", "blueprint": {**BLUEPRINT, "categories": categories, "charts": charts}}).json()
+    headers = {"X-Workspace-Id": str(ws["id"])}
+    add(client, headers, "fuel", -60, "2024-03-05")
+    add(client, headers, "tolls", -10, "2024-03-07")
+    add(client, headers, "travel", -150, "2024-03-10")
+    body = client.post("/api/reports/chart", json={"key": "coloured"}, headers=headers).json()
+    tops = by_key(body["children"])
+    assert tops["ops"]["color"] == "#112233"  # the category's own colour
+    leaves = by_key(tops["ops"]["children"])
+    assert leaves["fuel"]["color"] == "#112233"  # inherited from the parent category
+    assert leaves["tolls"]["color"] == "#ff0000"  # the chart's choice wins
+    assert tops["sales_costs"]["color"] == "#00ff00"
+    assert by_key(tops["sales_costs"]["children"])["travel"]["color"] is None  # nothing chosen: the palette decides
+    # an ad-hoc spec colours any kind of part, an account here
+    acc = client.post("/api/accounts", json={"name": "Conto", "account_type": "checking"}, headers=headers).json()
+    add(client, headers, "fuel", -5, "2024-03-08", account_id=acc["id"])
+    spec = {"key": "x", "label": "X", "range": "custom", "start": "2024-03-01", "end": "2024-03-31", "levels": [{"by": "account"}], "colors": {str(acc["id"]): "#0000ff"}}
+    body = client.post("/api/reports/chart", json={"spec": spec}, headers=headers).json()
+    assert by_key(body["children"])[str(acc["id"])]["color"] == "#0000ff"

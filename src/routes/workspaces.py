@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 
 from src.blueprint import Blueprint
+from src.blueprint.drafts import drafts
 from src.auth.service import Identity
 from src.routes.deps import current_identity, resolve_workspace_id
 from src.models.workspace import BlueprintResponse, WorkspaceCreate, WorkspaceResponse, WorkspaceUpdate
@@ -63,8 +64,15 @@ def preview_current_blueprint(
     blueprint: Blueprint,
     workspace_id: int = Depends(resolve_workspace_id),
     service: WorkspaceService = Depends(get_workspace_service),
+    identity: Identity = Depends(current_identity),
 ):
-    return _guard(lambda: service.preview_blueprint(workspace_id, blueprint))
+    return _with_draft(_guard(lambda: service.preview_blueprint(workspace_id, blueprint)), blueprint, identity, workspace_id)
+
+
+def _with_draft(preview, blueprint: Blueprint, identity: Identity, workspace_id: int):
+    """The preview plus a ``draft_id``: the review card loads the document by it instead of the model repeating it."""
+    preview["draft_id"] = drafts.put(blueprint.to_json(), identity.user_id, workspace_id)
+    return preview
 
 
 @router.get("/{workspace_id}", response_model=WorkspaceResponse, summary="Get a workspace")
@@ -96,9 +104,14 @@ def put_blueprint(workspace_id: int, blueprint: Blueprint, service: WorkspaceSer
 
 
 @router.post("/{workspace_id}/blueprint/preview", summary="Preview a blueprint change")
-def preview_blueprint(workspace_id: int, blueprint: Blueprint, service: WorkspaceService = Depends(get_workspace_service)):
+def preview_blueprint(
+    workspace_id: int,
+    blueprint: Blueprint,
+    service: WorkspaceService = Depends(get_workspace_service),
+    identity: Identity = Depends(current_identity),
+):
     """The structural diff and how many transactions would lose their category. Nothing is saved."""
-    return _guard(lambda: service.preview_blueprint(workspace_id, blueprint))
+    return _with_draft(_guard(lambda: service.preview_blueprint(workspace_id, blueprint)), blueprint, identity, workspace_id)
 
 
 @router.get("/{workspace_id}/blueprint/export", summary="Download the blueprint as a file")

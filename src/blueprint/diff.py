@@ -26,6 +26,7 @@ def diff_blueprints(old: Blueprint, new: Blueprint) -> Dict[str, Any]:
     ]
     kind_changed = [k for k in sorted(common) if old_nodes[k].kind != new_nodes[k].kind]
     dimensions_changed = [k for k in sorted(common) if old_nodes[k].dimensions != new_nodes[k].dimensions]
+    color_changed = [k for k in sorted(common) if old_nodes[k].color != new_nodes[k].color]
 
     def by_key(items: List[Any]) -> Dict[str, Any]:
         return {i.key: i for i in items}
@@ -58,6 +59,7 @@ def diff_blueprints(old: Blueprint, new: Blueprint) -> Dict[str, Any]:
             "moved": moved,
             "kind_changed": kind_changed,
             "dimensions_changed": dimensions_changed,  # categories whose dimension tags changed
+            "color_changed": color_changed,
         },
         "groups": {
             "added": sorted(set(new_groups) - set(old_groups)),
@@ -82,7 +84,7 @@ def diff_blueprints(old: Blueprint, new: Blueprint) -> Dict[str, Any]:
     }
     diff["is_empty"] = not (
         diff["name_changed"] or diff["instructions_changed"] or added or removed or renamed or moved or kind_changed
-        or dimensions_changed or groups_changed or diff["groups"]["added"] or diff["groups"]["removed"]
+        or dimensions_changed or color_changed or groups_changed or diff["groups"]["added"] or diff["groups"]["removed"]
         or diff["dimensions"]["added"] or diff["dimensions"]["removed"]
         or budgets_changed or diff["budgets"]["added"] or diff["budgets"]["removed"]
         or charts_changed or diff["charts"]["added"] or diff["charts"]["removed"]

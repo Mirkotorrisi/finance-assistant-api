@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 SCHEMA_VERSION = 1
 KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,63}$")
+COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")  # a colour the user picked: sRGB hex, the only form a colour input gives
 MAX_DEPTH = 4
 MAX_CATEGORIES = 500
 
@@ -35,6 +36,14 @@ def _check_key(value: str, what: str) -> str:
     return value
 
 
+def _check_color(value: Optional[str], what: str) -> Optional[str]:
+    if value is None:
+        return None
+    if not COLOR_RE.match(value):
+        raise ValueError(f"{what} colour {value!r} must be a hex colour like #4f7fd9")
+    return value.lower()
+
+
 class CategoryNode(BaseModel):
     key: str
     label: str = Field(min_length=1, max_length=120)
@@ -50,12 +59,19 @@ class CategoryNode(BaseModel):
     # Where this category sits on each dimension: dimension key -> value key (e.g. {"necessity": "essential"}).
     # Children inherit their parent's values unless they set their own.
     dimensions: Dict[str, str] = Field(default_factory=dict)
+    # The category's colour in every chart (hex). Children without one take their parent's; None = the palette decides.
+    color: Optional[str] = None
     children: List["CategoryNode"] = Field(default_factory=list)
 
     @field_validator("key")
     @classmethod
     def _key(cls, v: str) -> str:
         return _check_key(v, "category")
+
+    @field_validator("color")
+    @classmethod
+    def _color(cls, v: Optional[str]) -> Optional[str]:
+        return _check_color(v, "category")
 
 
 class Group(BaseModel):
@@ -213,11 +229,26 @@ class ChartSpec(BaseModel):
     measure: Literal["amount", "share", "monthly_average", "count"] = "amount"
     compare: Literal["none", "budget", "previous_period"] = "none"
     size: Literal["sm", "md", "lg"] = "md"
+    # The user's colours for this chart: node key (a category, group, dimension value, account id, merchant,
+    # month, "expense"/"income", "_other") -> hex. They win over the categories' own colours; anything else is the palette's.
+    colors: Dict[str, str] = Field(default_factory=dict)
 
     @field_validator("key")
     @classmethod
     def _key(cls, v: str) -> str:
         return _check_key(v, "chart")
+
+    @field_validator("colors")
+    @classmethod
+    def _colors(cls, v: Dict[str, str]) -> Dict[str, str]:
+        if len(v) > 200:
+            raise ValueError("a chart can colour at most 200 parts")
+        out: Dict[str, str] = {}
+        for k, c in v.items():
+            checked = _check_color(c, f"chart part {k!r}")
+            if k and checked:
+                out[k] = checked
+        return out
 
     @model_validator(mode="after")
     def _consistent(self) -> "ChartSpec":

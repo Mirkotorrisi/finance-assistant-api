@@ -85,6 +85,21 @@ def previous_range(start: datetime.date, end: datetime.date) -> Tuple[datetime.d
     return start - datetime.timedelta(days=length), start - datetime.timedelta(days=1)
 
 
+def category_colors(blueprint: Blueprint) -> Dict[str, str]:
+    """Category key -> hex colour, a child without its own colour taking the nearest ancestor's."""
+    out: Dict[str, str] = {}
+
+    def walk(nodes, inherited: Optional[str]) -> None:
+        for n in nodes:
+            color = n.color or inherited
+            if color:
+                out[n.key] = color
+            walk(n.children, color)
+
+    walk(blueprint.categories, None)
+    return out
+
+
 class _Node:
     __slots__ = ("key", "label", "amount", "count", "reviewed", "unreviewed", "children", "meta")
 
@@ -139,7 +154,7 @@ class ChartService:
             self._attach_previous(root, previous)
         elif spec.compare == "budget":
             self._attach_budgets(root, spec, blueprint, months)
-        out = self._serialize(root, spec, months, 1, root.amount)
+        out = self._serialize(root, spec, months, 1, root.amount, category_colors(blueprint))
         return {
             "workspace_id": self.workspace_id,
             "key": spec.key,
@@ -336,7 +351,7 @@ class ChartService:
 
     # ------------------------------------------------------------------ output
 
-    def _serialize(self, node: _Node, spec: ChartSpec, months: int, depth: int, grand_total: float) -> Dict[str, Any]:
+    def _serialize(self, node: _Node, spec: ChartSpec, months: int, depth: int, grand_total: float, colors: Dict[str, str]) -> Dict[str, Any]:
         level = spec.levels[depth - 1] if depth - 1 < len(spec.levels) else None
         children = list(node.children.values())
         if level is not None and level.by == "month":
@@ -354,7 +369,7 @@ class ChartService:
                 if "previous" in r.meta:
                     other.meta["previous"] = round(other.meta.get("previous", 0.0) + r.meta["previous"], 2)
             children = keep + [other]
-        out_children = [self._serialize(c, spec, months, depth + 1, grand_total) for c in children]
+        out_children = [self._serialize(c, spec, months, depth + 1, grand_total, colors) for c in children]
         value = {
             "amount": round(node.amount, 2),
             "share": round(node.amount / grand_total, 4) if grand_total else 0.0,
@@ -368,6 +383,8 @@ class ChartService:
             "value": value[spec.measure],
             "parent_share": None,  # filled by the parent below
             "coverage": coverage_totals(node.reviewed, node.unreviewed, 0, 0)["reviewed_share"],
+            # the chart's own choice for this part, else the category's colour, else None (the UI's palette decides)
+            "color": spec.colors.get(node.key) or colors.get(node.meta.get("category") or ""),
             **{k: v for k, v in node.meta.items()},
             "children": out_children,
         }
